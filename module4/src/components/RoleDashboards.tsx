@@ -912,7 +912,7 @@ export const UnitHeadDashboard = ({
       <section className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-12 gap-3 items-stretch">
         {/* TIER 1 HERO (5 Cols): Available Balance of Unit */}
         <div className="xl:col-span-5 bg-gradient-to-br from-[#fff5eb] via-white to-white rounded-2xl p-4 sm:p-5 border border-[#e87722]/60 border-l-4 border-l-[#e87722] shadow-xs flex flex-col justify-between space-y-2">
-          <div className="flex items-center justify-between text-xs font-extrabold text-[#994700]">
+          <div className="flex items-center justify-between text-sm font-extrabold text-[#994700]">
             <span>คงเหลือใช้ได้ในกลุ่มยุทธศาสตร์</span>
             <span className="px-2.5 py-0.5 rounded-full bg-[#e87722] text-white text-[11px] font-black tabular-nums">
               {formatPercent(allocated > 0 ? (remaining / allocated) * 100 : 0)}
@@ -934,7 +934,7 @@ export const UnitHeadDashboard = ({
 
         {/* TIER 2 (3 Cols): Unit Actual Spent */}
         <div className="xl:col-span-3 bg-white rounded-2xl p-4 border border-[#366847]/45 shadow-xs flex flex-col justify-between space-y-2">
-          <div className="flex items-center justify-between text-xs font-bold text-[#366847]">
+          <div className="flex items-center justify-between text-sm font-bold text-[#366847]">
             <span>เบิกจ่ายจริงสะสม</span>
             <span className="tabular-nums font-black">{formatPercent(pct)}</span>
           </div>
@@ -952,7 +952,7 @@ export const UnitHeadDashboard = ({
         {/* TIER 3 (4 Cols Split): Unit Total Allocated & Project Status */}
         <div className="xl:col-span-4 grid grid-cols-2 gap-3">
           <div className="bg-[#f8fafc] rounded-2xl p-3.5 border border-slate-200 flex flex-col justify-between space-y-1.5">
-            <span className="text-[11px] font-bold text-[#79564b]">งบที่หน่วยได้รับ</span>
+            <span className="text-xs font-bold text-[#79564b]">งบที่หน่วยได้รับ</span>
             <div className="text-base font-black text-[#181c20] tabular-nums">
               {formatMoney(allocated)}
             </div>
@@ -965,7 +965,7 @@ export const UnitHeadDashboard = ({
           </div>
 
           <div className="bg-[#fff5f5] rounded-2xl p-3.5 border border-[#ba1a1a]/25 flex flex-col justify-between space-y-1.5">
-            <span className="text-[11px] font-bold text-[#994700]">สถานะค้าง / เหลื่อมปี</span>
+            <span className="text-xs font-bold text-[#994700]">สถานะค้าง / เหลื่อมปี</span>
             <div className="text-base font-black text-[#ba1a1a] tabular-nums">
               {formatCount(overdueCount, 'เลยกำหนด')}
             </div>

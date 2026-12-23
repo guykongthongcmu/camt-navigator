@@ -72,14 +72,13 @@ export const Sidebar = ({
     ],
     unit_head: [
       { id: 'unit_dashboard', label: 'แดชบอร์ดหน่วยงาน', icon: 'corporate_fare' },
-      { id: 'overview', label: 'ภาพรวมเทียบทั้งคณะ', icon: 'dashboard' },
+      { id: 'overview', label: 'ภาพรวมเทียบหน่วยงาน', icon: 'dashboard' },
       { id: 'reports', label: 'รายงานประจำหน่วยงาน', icon: 'monitoring' },
     ],
     budget_officer: [
       { id: 'budget_officer', label: 'หน้าหลักงานแผนและงบ', icon: 'calculate', badge: officerQueueCount },
       { id: 'overview', label: 'ภาพรวม & Drill-Down', icon: 'dashboard' },
       { id: 'disbursement', label: 'PO & เบิกจ่าย', icon: 'receipt_long', badge: pendingCount },
-      { id: 'allocation', label: 'จัดสรรงบประมาณ', icon: 'account_balance_wallet' },
       { id: 'reports', label: 'รายงานเลือกคอลัมน์เอง', icon: 'monitoring' },
     ],
     project_owner: [

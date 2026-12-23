@@ -33,6 +33,7 @@ import {
   INITIAL_CATEGORIES,
   INITIAL_DEPARTMENTS,
   INITIAL_PROJECTS,
+  HISTORICAL_PROJECTS,
   INITIAL_COMMITMENTS,
   CommitmentItem,
   ProjectItem,
@@ -82,6 +83,7 @@ export default function App() {
   const [projectOwnerUnitCode, setProjectOwnerUnitCode] = useState(DEFAULT_OFFICER_UNIT_CODE);
   const projectOwnerUnit = getOfficerUnitAssignment(projectOwnerUnitCode);
   const projectOwnerProjects = getOfficerProjects(projects, projectOwnerUnitCode);
+  const projectOwnerHistoricalProjects = getOfficerProjects(HISTORICAL_PROJECTS, projectOwnerUnitCode);
   const projectOwnerRequests = requests.filter((request) => request.deptCode === projectOwnerUnitCode);
   const projectOwnerCommitments = commitments.filter((commitment) =>
     projectOwnerProjects.some(
@@ -482,6 +484,7 @@ export default function App() {
           {currentTab === 'budget_officer' && (
             <BudgetOfficerScreen
               projects={projects}
+              historicalProjects={HISTORICAL_PROJECTS}
               departments={departments}
               commitments={commitments}
               requests={requests}
@@ -508,6 +511,7 @@ export default function App() {
           {currentTab === 'project_owner' && (
             <ProjectOwnerScreen
               projects={projectOwnerProjects}
+              historicalProjects={projectOwnerHistoricalProjects}
               commitments={projectOwnerCommitments}
               requests={projectOwnerRequests}
               staffUnitCode={projectOwnerUnitCode}

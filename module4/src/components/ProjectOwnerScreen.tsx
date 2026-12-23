@@ -20,6 +20,7 @@ import { OFFICER_UNIT_ASSIGNMENTS } from '../data/unitHeadScope';
 
 interface ProjectOwnerScreenProps {
   projects: ProjectItem[];
+  historicalProjects?: ProjectItem[];
   commitments: CommitmentItem[];
   requests: BudgetRequestItem[];
   selectedQuarter: QuarterType;
@@ -40,6 +41,7 @@ interface ProjectOwnerScreenProps {
 
 type OwnerSubTab = 'projects' | 'tracking' | 'contacts';
 type OwnerProjectStatusFilter = 'all' | 'overdue' | 'on_track' | 'closed';
+type OwnerFiscalYearFilter = 'all' | '2569' | '2568' | '2567';
 
 const REQUEST_STATUS_STYLES: Record<BudgetRequestItem['statusBadge'], string> = {
   'รอตรวจงบประมาณ': 'bg-[#fff3e6] text-[#994700] border-[#e87722]/40',
@@ -59,6 +61,7 @@ const QUARTER_LABELS: Record<QuarterType, string> = {
 
 export function ProjectOwnerScreen({
   projects,
+  historicalProjects = [],
   requests,
   selectedQuarter,
   onChangeQuarter,
@@ -75,6 +78,7 @@ export function ProjectOwnerScreen({
   onChangeStaffUnit,
 }: ProjectOwnerScreenProps) {
   const [activeSubTab, setActiveSubTab] = useState<OwnerSubTab>('projects');
+  const [selectedFiscalYear, setSelectedFiscalYear] = useState<OwnerFiscalYearFilter>('all');
   const [selectedStrategicGroup, setSelectedStrategicGroup] = useState(
     () => (staffUnitCode ? projects[0]?.category || 'academic' : 'student')
   );
@@ -112,8 +116,8 @@ export function ProjectOwnerScreen({
     },
   ]);
 
-  // Projects assigned to this Project Owner (Single Source of Truth shared across tabs)
-  const ownerAllProjects = useMemo(() => {
+  // Current-year projects assigned to this Project Owner (Single Source of Truth shared across tabs)
+  const ownerCurrentProjects = useMemo(() => {
     if (staffUnitCode) {
       return projects;
     }
@@ -121,63 +125,153 @@ export function ProjectOwnerScreen({
     return (owned.length > 0 ? owned : projects.slice(0, 8)).filter((project) => project.category === selectedStrategicGroup);
   }, [projects, selectedStrategicGroup, staffUnitCode]);
 
+  // Previous-year projects for the same unit/scope (FY 2568 & FY 2567)
+  const ownerHistoricalProjects = useMemo(() => {
+    if (staffUnitCode) {
+      return historicalProjects;
+    }
+    const owned = historicalProjects.filter((p) => isProjectOwnedByCurrentOwner(p));
+    return (owned.length > 0 ? owned : historicalProjects.slice(0, 8)).filter(
+      (project) => project.category === selectedStrategicGroup
+    );
+  }, [historicalProjects, selectedStrategicGroup, staffUnitCode]);
+
+  const ownerAllProjects = useMemo(
+    () => [...ownerCurrentProjects, ...ownerHistoricalProjects],
+    [ownerCurrentProjects, ownerHistoricalProjects]
+  );
+
   const effectiveSearch = (localSearch || searchQuery).trim().toLowerCase();
 
   const enrichedProjects = useMemo(() => {
     return ownerAllProjects
-      .filter((p) => (selectedQuarter === 'all' ? true : p.quarter === selectedQuarter))
+      .filter((p) => {
+        const fy = p.fiscalYear || '2569';
+        if (selectedFiscalYear !== 'all' && fy !== selectedFiscalYear) return false;
+        if (selectedQuarter !== 'all' && p.quarter !== selectedQuarter) return false;
+        return true;
+      })
       .map((prj) => {
+        const fy = prj.fiscalYear || '2569';
         const encumbered = deriveProjectEncumbered(prj);
-        const available = Math.max(0, prj.allocated - prj.spent - encumbered);
         const isClosed = isProjectClosed(prj);
         const isOverdue = isProjectOverdue(prj);
-        return { prj, encumbered, available, isClosed, isOverdue };
+        const available = isClosed ? 0 : Math.max(0, prj.allocated - prj.spent - encumbered);
+        return { prj, fy, encumbered, available, isClosed, isOverdue };
       });
-  }, [ownerAllProjects, selectedQuarter]);
+  }, [ownerAllProjects, selectedFiscalYear, selectedQuarter]);
 
   const filteredProjects = useMemo(() => {
-    return enrichedProjects.filter(({ prj, isClosed, isOverdue }) => {
-      if (statusFilter === 'overdue' && !isOverdue) return false;
-      if (statusFilter === 'on_track' && (isClosed || isOverdue)) return false;
-      if (statusFilter === 'closed' && !isClosed) return false;
+    return enrichedProjects
+      .filter(({ prj, isClosed, isOverdue }) => {
+        if (statusFilter === 'overdue' && !isOverdue) return false;
+        if (statusFilter === 'on_track' && (isClosed || isOverdue)) return false;
+        if (statusFilter === 'closed' && !isClosed) return false;
 
-      if (effectiveSearch) {
-        const hay = `${prj.code} ${prj.title} ${prj.dept} ${prj.fund3D || ''} ${prj.id3D || ''}`.toLowerCase();
-        if (!hay.includes(effectiveSearch)) return false;
-      }
-      return true;
-    });
+        if (effectiveSearch) {
+          const hay = `${prj.code} ${prj.title} ${prj.dept} ${prj.fiscalYear || '2569'} ${prj.fund3D || ''} ${prj.id3D || ''}`.toLowerCase();
+          if (!hay.includes(effectiveSearch)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => Number(b.fy) - Number(a.fy));
   }, [enrichedProjects, statusFilter, effectiveSearch]);
 
-  const budget = useMemo(() => {
-    const allocated = filteredProjects.reduce((sum, x) => sum + x.prj.allocated, 0);
-    const spent = filteredProjects.reduce((sum, x) => sum + x.prj.spent, 0);
-    const encumbered = filteredProjects.reduce((sum, x) => sum + x.encumbered, 0);
-    const available = Math.max(0, allocated - spent - encumbered);
-    const spentPct = allocated > 0 ? (spent / allocated) * 100 : 0;
-    const overdueCount = filteredProjects.filter((x) => x.isOverdue).length;
-    return { allocated, spent, encumbered, available, spentPct, overdueCount };
-  }, [filteredProjects]);
-
-  // Requests belonging ONLY to this Project Owner's projects (Single Source of Truth)
-  const ownerProjectCodes = useMemo(
-    () => new Set(ownerAllProjects.map((p) => p.code)),
-    [ownerAllProjects]
+  const currentYearFiltered = useMemo(
+    () => filteredProjects.filter((item) => item.fy === '2569'),
+    [filteredProjects]
   );
 
+  const previousYearFiltered = useMemo(
+    () => filteredProjects.filter((item) => item.fy !== '2569'),
+    [filteredProjects]
+  );
+
+  // KPI cards represent active FY 2569 when viewing 'all' or '2569', or the chosen historical year when explicitly selected.
+  const kpiProjects = useMemo(() => {
+    const targetYear = selectedFiscalYear === 'all' ? '2569' : selectedFiscalYear;
+    return filteredProjects.filter((item) => item.fy === targetYear);
+  }, [filteredProjects, selectedFiscalYear]);
+
+  const kpiFiscalYear = selectedFiscalYear === 'all' ? '2569' : selectedFiscalYear;
+
+  const budget = useMemo(() => {
+    const allocated = kpiProjects.reduce((sum, x) => sum + x.prj.allocated, 0);
+    const spent = kpiProjects.reduce((sum, x) => sum + x.prj.spent, 0);
+    const encumbered = kpiProjects.reduce((sum, x) => sum + x.encumbered, 0);
+    const available = kpiProjects.reduce((sum, x) => sum + x.available, 0);
+    const spentPct = allocated > 0 ? (spent / allocated) * 100 : 0;
+    const overdueCount = kpiProjects.filter((x) => x.isOverdue).length;
+    return { allocated, spent, encumbered, available, spentPct, overdueCount };
+  }, [kpiProjects]);
+
+  // Requests belonging ONLY to this Project Owner's projects (Single Source of Truth + Historical ERP records)
+  const ownerCurrentProjectCodes = useMemo(
+    () => new Set(ownerCurrentProjects.map((p) => p.code)),
+    [ownerCurrentProjects]
+  );
+
+  const historicalRequests = useMemo<BudgetRequestItem[]>(() => {
+    return ownerHistoricalProjects.map((prj, idx) => {
+      const fy = prj.fiscalYear || '2568';
+      const fyShort = fy.slice(-2);
+      return {
+        id: `REQ-${fy}-${String(idx + 1).padStart(3, '0')}`,
+        projectCode: prj.code,
+        projectTitle: prj.title,
+        deptCode: staffUnitCode || 'EDU-01',
+        deptName: staffUnitName || prj.dept,
+        requesterName: prj.head,
+        requesterContact: 'cmu.ac.th',
+        requestType: 'ขอเบิกจ่าย / ตรวจรับงวดงาน',
+        amount: prj.spent,
+        reason: `เบิกจ่ายและปิดโครงการประจำปีงบประมาณ ${fy} เรียบร้อยแล้ว`,
+        currentStage: 'erp_cleared',
+        statusBadge: 'บันทึก CMU ERP สำเร็จ',
+        needsActionFrom: 'project_owner',
+        daysPending: 0,
+        updatedAt: prj.refundConfirmedAt || `ก.ย. ${fy}`,
+        sourceSystem: `CMU ERP + GFMIS Cleared (ปีงบ ${fy})`,
+        quarter: prj.quarter,
+        fund3D: `${prj.fund3D || '0201001'} · ${prj.id3D || `${fyShort}222D532C`}`,
+        officerNote:
+          (prj.refundAmount || 0) > 0
+            ? `ปิดโครงการสมบูรณ์ และโอนคืนงบกลาง ${formatMoney(prj.refundAmount)}`
+            : `ปิดโครงการสมบูรณ์ เบิกจ่ายครบ 100.00% (ERP #FM-${fyShort})`,
+      };
+    });
+  }, [ownerHistoricalProjects, staffUnitCode, staffUnitName]);
+
   const ownerRequests = useMemo(() => {
-    return requests.filter((r) => {
+    const currentOwned = requests.filter((r) => {
       const isOwned = staffUnitCode
-        ? r.deptCode === staffUnitCode && ownerProjectCodes.has(r.projectCode)
-        : ownerProjectCodes.has(r.projectCode) || isProjectOwnedByCurrentOwner(r);
+        ? r.deptCode === staffUnitCode && ownerCurrentProjectCodes.has(r.projectCode)
+        : ownerCurrentProjectCodes.has(r.projectCode) || isProjectOwnedByCurrentOwner(r);
       if (!isOwned) return false;
+      if (selectedFiscalYear !== 'all' && selectedFiscalYear !== '2569') return false;
       if (selectedQuarter !== 'all') {
         const reqQuarter = r.quarter || 'q3';
         if (reqQuarter !== selectedQuarter) return false;
       }
       return true;
     });
-  }, [requests, ownerProjectCodes, selectedQuarter, staffUnitCode]);
+
+    const prevOwned = historicalRequests.filter((r) => {
+      const reqFy = r.id.slice(4, 8);
+      if (selectedFiscalYear !== 'all' && reqFy !== selectedFiscalYear) return false;
+      if (selectedQuarter !== 'all' && r.quarter !== selectedQuarter) return false;
+      return true;
+    });
+
+    return [...currentOwned, ...prevOwned];
+  }, [
+    requests,
+    historicalRequests,
+    ownerCurrentProjectCodes,
+    selectedFiscalYear,
+    selectedQuarter,
+    staffUnitCode,
+  ]);
 
   const actionNeededRequests = ownerRequests.filter((r) => r.statusBadge === 'ขอเอกสารเพิ่มเติม');
 
@@ -216,7 +310,7 @@ export function ProjectOwnerScreen({
   const handleSubmitCreate = () => {
     if (!reason.trim()) return;
     const chosenProject =
-      ownerAllProjects.find((p) => p.id === selectedProjectId) || ownerAllProjects[0];
+      ownerCurrentProjects.find((p) => p.id === selectedProjectId) || ownerCurrentProjects[0];
     const newReq: BudgetRequestItem = {
       id: `REQ-2569-${String(requests.length + 15).padStart(3, '0')}`,
       projectCode: chosenProject?.code || 'PRJ-2569-SE01',
@@ -354,53 +448,86 @@ export function ProjectOwnerScreen({
           </div>
         </div>
 
-        {/* Sub-Tabs */}
-        <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
-          {[
-            {
-              id: 'projects' as const,
-              label: '1. งบโครงการของฉัน',
-              icon: 'folder_open',
-              badge: `${filteredProjects.length} โครงการ`,
-            },
-            {
-              id: 'tracking' as const,
-              label: '2. ติดตามคำขอ',
-              icon: 'timeline',
-              badge:
-                actionNeededRequests.length > 0
-                  ? `${actionNeededRequests.length} ต้องแนบเพิ่ม`
-                  : `${ownerRequests.length} คำขอ`,
-              highlight: actionNeededRequests.length > 0,
-            },
-          ].map((tab) => {
-            const active = activeSubTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                onClick={() => setActiveSubTab(tab.id)}
-                className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2 whitespace-nowrap transition-all cursor-pointer ${
-                  active
-                    ? 'bg-[#e87722] text-white shadow-sm'
-                    : 'bg-white text-[#564337] border border-[#ddc1b2]/40 hover:bg-[#ebeef3]'
-                }`}
-              >
-                <span className="material-symbols-outlined text-[17px]">{tab.icon}</span>
-                <span>{tab.label}</span>
-                <span
-                  className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+        {/* Sub-Tabs & Fiscal Year Switcher */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-0.5">
+          <div className="flex items-center gap-2 overflow-x-auto">
+            {[
+              {
+                id: 'projects' as const,
+                label: '1. งบโครงการของฉัน',
+                icon: 'folder_open',
+                badge: `${filteredProjects.length} โครงการ`,
+              },
+              {
+                id: 'tracking' as const,
+                label: '2. ติดตามคำขอ',
+                icon: 'timeline',
+                badge:
+                  actionNeededRequests.length > 0
+                    ? `${actionNeededRequests.length} ต้องแนบเพิ่ม`
+                    : `${ownerRequests.length} คำขอ`,
+                highlight: actionNeededRequests.length > 0,
+              },
+            ].map((tab) => {
+              const active = activeSubTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => setActiveSubTab(tab.id)}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2 whitespace-nowrap transition-all cursor-pointer ${
                     active
-                      ? 'bg-white/25 text-white'
-                      : tab.highlight
-                        ? 'bg-amber-100 text-amber-900'
-                        : 'bg-[#ebeef3] text-[#564337]'
+                      ? 'bg-[#e87722] text-white shadow-sm'
+                      : 'bg-white text-[#564337] border border-[#ddc1b2]/40 hover:bg-[#ebeef3]'
                   }`}
                 >
-                  {tab.badge}
-                </span>
-              </button>
-            );
-          })}
+                  <span className="material-symbols-outlined text-[17px]">{tab.icon}</span>
+                  <span>{tab.label}</span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
+                      active
+                        ? 'bg-white/25 text-white'
+                        : tab.highlight
+                          ? 'bg-amber-100 text-amber-900'
+                          : 'bg-[#ebeef3] text-[#564337]'
+                    }`}
+                  >
+                    {tab.badge}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="inline-flex items-center gap-1.5 flex-wrap">
+            <span className="text-[11px] font-bold text-[#79564b]">ปีงบประมาณ:</span>
+            <div className="inline-flex p-1 bg-[#ebeef3] rounded-xl shadow-xs text-xs font-bold">
+              {(
+                [
+                  { id: 'all', label: 'ทุกปี' },
+                  { id: '2569', label: '2569' },
+                  { id: '2568', label: '2568' },
+                  { id: '2567', label: '2567' },
+                ] as const
+              ).map((fyOpt) => {
+                const isActive = selectedFiscalYear === fyOpt.id;
+                return (
+                  <button
+                    key={fyOpt.id}
+                    type="button"
+                    onClick={() => setSelectedFiscalYear(fyOpt.id)}
+                    className={`px-2.5 sm:px-3 py-1.5 rounded-lg transition-all cursor-pointer flex items-center whitespace-nowrap gap-1 ${
+                      isActive
+                        ? 'bg-white text-[#994700] font-extrabold shadow-xs'
+                        : 'text-[#564337] hover:text-[#181c20]'
+                    }`}
+                  >
+                    <span>{fyOpt.label}</span>
+                    {isActive && <span className="w-1.5 h-1.5 rounded-full bg-[#e87722]" />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
       </section>
 
@@ -442,14 +569,16 @@ export function ProjectOwnerScreen({
             <div className="flex items-center justify-between text-[#994700]">
               <span className="text-base font-extrabold">คงเหลือใช้ได้จริง</span>
               <span className="px-2.5 py-0.5 rounded-full bg-[#e87722] text-white text-[10.5px] font-bold">
-                สุทธิ
+                สุทธิ · ปีงบ {kpiFiscalYear}
               </span>
             </div>
             <p className="text-2xl sm:text-3xl font-black text-[#e87722] mt-2 tabular-nums">
               {formatMoney(budget.available)}
             </p>
             <p className="text-xs text-[#564337] mt-1">
-              หักเบิกจ่ายจริงและยอดผูกพัน PO เรียบร้อยแล้ว ({formatCount(filteredProjects.length, 'โครงการ')})
+              {kpiFiscalYear === '2569'
+                ? `หักเบิกจ่ายจริงและยอดผูกพัน PO เรียบร้อยแล้ว (${formatCount(kpiProjects.length, 'โครงการ')})`
+                : `ปิดบัญชีปีงบประมาณ ${kpiFiscalYear} แล้ว (${formatCount(kpiProjects.length, 'โครงการ')})`}
             </p>
           </div>
         </div>
@@ -584,7 +713,7 @@ export function ProjectOwnerScreen({
 
           {/* Project Cards */}
           {filteredProjects.length === 0 ? (
-            selectedQuarter === 'q4' ? (
+            selectedQuarter === 'q4' && selectedFiscalYear === '2569' ? (
               <div className="py-12 px-6 text-center bg-[#f7f9ff] rounded-2xl border border-dashed border-[#ddc1b2] space-y-2">
                 <span className="w-11 h-11 rounded-2xl bg-[#ebeef3] text-[#79564b] inline-flex items-center justify-center">
                   <span className="material-symbols-outlined text-[24px]">event_upcoming</span>
@@ -593,7 +722,7 @@ export function ProjectOwnerScreen({
                   ยังไม่ถึงช่วงเวลาดำเนินงานของไตรมาส 4 (ก.ค. – ก.ย. 2569)
                 </p>
                 <p className="text-xs text-[#79564b]">
-                  ปัจจุบันอยู่ในไตรมาส 3 จึงยังไม่มีโครงการหรือ Process การเบิกจ่ายในไตรมาส 4
+                  ปัจจุบันอยู่ในไตรมาส 3 จึงยังไม่มีโครงการหรือ Process การเบิกจ่ายในไตรมาส 4 (สามารถดู Q4 ของปี 2568 / 2567 ได้ที่ตัวกรองปีงบประมาณ)
                 </p>
               </div>
             ) : (
@@ -601,101 +730,186 @@ export function ProjectOwnerScreen({
                 ไม่พบโครงการที่ตรงกับเงื่อนไขในไตรมาสที่เลือก
               </div>
             )
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 items-stretch gap-4">
-              {filteredProjects.map(({ prj, encumbered, available, isClosed, isOverdue }) => {
-                const spentPct = prj.allocated > 0 ? (prj.spent / prj.allocated) * 100 : 0;
-                const encPct = prj.allocated > 0 ? (encumbered / prj.allocated) * 100 : 0;
+          ) : (() => {
+            const renderProjectCard = ({
+              prj,
+              fy,
+              encumbered,
+              available,
+              isClosed,
+              isOverdue,
+            }: (typeof filteredProjects)[number]) => {
+              const spentPct = prj.allocated > 0 ? (prj.spent / prj.allocated) * 100 : 0;
+              const encPct = prj.allocated > 0 ? (encumbered / prj.allocated) * 100 : 0;
+              const isHistorical = fy !== '2569';
+              const refundAmt = prj.refundAmount || 0;
 
-                return (
-                  <div
-                    key={prj.id}
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => onOpenProjectModal(prj)}
-                    onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onOpenProjectModal(prj); } }}
-                    className={`h-full min-w-0 p-4 rounded-2xl border flex flex-col gap-3 transition-all cursor-pointer hover:bg-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#e87722] ${
-                      isClosed
-                        ? 'border-[#366847]/30 bg-[#eef6f0]/30'
-                        : isOverdue
-                          ? 'border-red-200 bg-red-50/20'
-                          : 'border-[#ddc1b2]/40 bg-[#f7f9ff]/50'
-                    }`}
-                  >
-                    <div className="min-w-0 space-y-2.5">
-                      <div className="flex items-start justify-between gap-2 flex-wrap">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="font-mono text-[11px] font-extrabold px-2 py-0.5 rounded bg-[#ffdbc8] text-[#743400]">
-                            {prj.code}
-                          </span>
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-white border border-[#ddc1b2]/40 text-[#564337] uppercase">
-                            ไตรมาส {prj.quarter.slice(1)} ({prj.periodLabel})
-                          </span>
-                        </div>
-                        {isClosed ? (
-                          <span className="px-2.5 py-0.5 rounded-full bg-[#eef6f0] text-[#1d5031] text-[11px] font-bold border border-[#366847]/30">
-                            ปิดโครงการแล้ว
-                          </span>
-                        ) : isOverdue ? (
-                          <span className="px-2.5 py-0.5 rounded-full bg-red-50 text-red-700 text-[11px] font-bold border border-red-200">
-                            เบิกจ่ายช้ากว่าแผน
-                          </span>
-                        ) : (
-                          <span className="px-2.5 py-0.5 rounded-full bg-sky-50 text-sky-800 text-[11px] font-bold border border-sky-200">
-                            ดำเนินการตามแผน
-                          </span>
-                        )}
+              return (
+                <div
+                  key={prj.id}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => onOpenProjectModal(prj)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      onOpenProjectModal(prj);
+                    }
+                  }}
+                  className={`h-full min-w-0 p-4 rounded-2xl border flex flex-col gap-3 transition-all cursor-pointer hover:bg-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#e87722] ${
+                    isClosed
+                      ? 'border-[#366847]/30 bg-[#eef6f0]/30'
+                      : isOverdue
+                        ? 'border-red-200 bg-red-50/20'
+                        : 'border-[#ddc1b2]/40 bg-[#f7f9ff]/50'
+                  }`}
+                >
+                  <div className="min-w-0 space-y-2.5">
+                    <div className="flex items-start justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span
+                          className={`text-[10.5px] font-extrabold px-2 py-0.5 rounded ${
+                            isHistorical
+                              ? 'bg-[#e2e8f0] text-[#334155]'
+                              : 'bg-[#e87722] text-white'
+                          }`}
+                        >
+                          ปีงบ {fy}
+                        </span>
+                        <span className="font-mono text-[11px] font-extrabold px-2 py-0.5 rounded bg-[#ffdbc8] text-[#743400]">
+                          {prj.code}
+                        </span>
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-white border border-[#ddc1b2]/40 text-[#564337] uppercase">
+                          ไตรมาส {prj.quarter.slice(1)} ({prj.periodLabel})
+                        </span>
                       </div>
-
-                      <div>
-                        <h3 className="text-sm font-extrabold text-[#181c20] leading-snug break-words">
-                          {prj.title}
-                        </h3>
-                        <p className="text-[11px] text-[#79564b] mt-0.5">
-                          {prj.dept} · {prj.fund3D ? `Fund3D: ${prj.fund3D}` : 'ที่มา: CMU ERP (FM/GL)'}
-                        </p>
-                      </div>
-
-                      {/* Stacked Progress Bar */}
-                      <div className="space-y-1.5 pt-1">
-                        <div className="w-full h-3 rounded-full bg-[#e5e8ee] overflow-hidden flex">
-                          <div
-                            className="h-full bg-[#366847]"
-                            style={{ width: `${Math.min(100, spentPct)}%` }}
-                          />
-                          <div
-                            className="h-full bg-[#e87722]"
-                            style={{ width: `${Math.min(100 - spentPct, encPct)}%` }}
-                          />
-                        </div>
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] tabular-nums bg-white p-2.5 rounded-xl border border-[#ebeef3]">
-                          <div>
-                            <span className="text-[#79564b] block">ได้รับ</span>
-                            <strong className="text-[#181c20]">{formatMoney(prj.allocated)}</strong>
-                          </div>
-                          <div>
-                            <span className="text-[#79564b] block">จ่ายจริง</span>
-                            <strong className="text-[#1d5031]">
-                              {formatMoney(prj.spent)} ({formatPercent(spentPct)})
-                            </strong>
-                          </div>
-                          <div>
-                            <span className="text-[#79564b] block">ผูกพัน PO</span>
-                            <strong className="text-[#994700]">{formatMoney(encumbered)}</strong>
-                          </div>
-                          <div>
-                            <span className="text-[#79564b] block">เหลือใช้ได้</span>
-                            <strong className="text-[#e87722]">{formatMoney(available)}</strong>
-                          </div>
-                        </div>
-                      </div>
+                      {isClosed ? (
+                        <span className="px-2.5 py-0.5 rounded-full bg-[#eef6f0] text-[#1d5031] text-[11px] font-bold border border-[#366847]/30">
+                          ปิดโครงการแล้ว
+                        </span>
+                      ) : isOverdue ? (
+                        <span className="px-2.5 py-0.5 rounded-full bg-red-50 text-red-700 text-[11px] font-bold border border-red-200">
+                          เบิกจ่ายช้ากว่าแผน
+                        </span>
+                      ) : (
+                        <span className="px-2.5 py-0.5 rounded-full bg-sky-50 text-sky-800 text-[11px] font-bold border border-sky-200">
+                          ดำเนินการตามแผน
+                        </span>
+                      )}
                     </div>
 
+                    <div>
+                      <h3 className="text-sm font-extrabold text-[#181c20] leading-snug break-words">
+                        {prj.title}
+                      </h3>
+                      <p className="text-[11px] text-[#79564b] mt-0.5">
+                        {prj.dept} · {prj.fund3D ? `Fund3D: ${prj.fund3D}` : 'ที่มา: CMU ERP (FM/GL)'}
+                      </p>
+                    </div>
+
+                    {/* Stacked Progress Bar */}
+                    <div className="space-y-1.5 pt-1">
+                      <div className="w-full h-3 rounded-full bg-[#e5e8ee] overflow-hidden flex">
+                        <div
+                          className="h-full bg-[#366847]"
+                          style={{ width: `${Math.min(100, spentPct)}%` }}
+                        />
+                        <div
+                          className="h-full bg-[#e87722]"
+                          style={{ width: `${Math.min(100 - spentPct, encPct)}%` }}
+                        />
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] tabular-nums bg-white p-2.5 rounded-xl border border-[#ebeef3]">
+                        <div>
+                          <span className="text-[#79564b] block">ได้รับ</span>
+                          <strong className="text-[#181c20]">{formatMoney(prj.allocated)}</strong>
+                        </div>
+                        <div>
+                          <span className="text-[#79564b] block">จ่ายจริง</span>
+                          <strong className="text-[#1d5031]">
+                            {formatMoney(prj.spent)} ({formatPercent(spentPct)})
+                          </strong>
+                        </div>
+                        {isHistorical ? (
+                          <>
+                            <div>
+                              <span className="text-[#79564b] block">คืนงบกลาง</span>
+                              <strong className="text-[#1d5031]">{formatMoney(refundAmt)}</strong>
+                            </div>
+                            <div>
+                              <span className="text-[#79564b] block">คงเหลือ</span>
+                              <strong className="text-[#564337]">ปิดงบ (0.00 บาท)</strong>
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <div>
+                              <span className="text-[#79564b] block">ผูกพัน PO</span>
+                              <strong className="text-[#994700]">{formatMoney(encumbered)}</strong>
+                            </div>
+                            <div>
+                              <span className="text-[#79564b] block">เหลือใช้ได้</span>
+                              <strong className="text-[#e87722]">{formatMoney(available)}</strong>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    </div>
                   </div>
-                );
-              })}
-            </div>
-          )}
+                </div>
+              );
+            };
+
+            if (selectedFiscalYear === 'all') {
+              return (
+                <div className="space-y-6">
+                  {currentYearFiltered.length > 0 && (
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="w-2 h-2 rounded-full bg-[#e87722]" />
+                          <h3 className="text-xs sm:text-sm font-extrabold text-[#181c20]">
+                            โครงการปีงบประมาณ 2569 (ปัจจุบัน)
+                          </h3>
+                        </div>
+                        <span className="text-[11px] font-bold text-[#994700] bg-[#fff3e6] px-2.5 py-0.5 rounded-full">
+                          {formatCount(currentYearFiltered.length, 'โครงการ')}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 items-stretch gap-4">
+                        {currentYearFiltered.map(renderProjectCard)}
+                      </div>
+                    </div>
+                  )}
+
+                  {previousYearFiltered.length > 0 && (
+                    <div className="space-y-3 pt-2 border-t border-[#ebeef3]">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="w-2 h-2 rounded-full bg-[#64748b]" />
+                          <h3 className="text-xs sm:text-sm font-extrabold text-[#334155]">
+                            โครงการในปีก่อนหน้า (ปีงบประมาณ 2568 – 2567)
+                          </h3>
+                        </div>
+                        <span className="text-[11px] font-bold text-[#475569] bg-[#f1f5f9] px-2.5 py-0.5 rounded-full">
+                          {formatCount(previousYearFiltered.length, 'โครงการ')}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 items-stretch gap-4">
+                        {previousYearFiltered.map(renderProjectCard)}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            }
+
+            return (
+              <div className="grid grid-cols-1 md:grid-cols-2 items-stretch gap-4">
+                {filteredProjects.map(renderProjectCard)}
+              </div>
+            );
+          })()}
         </section>
       )}
 
@@ -1213,13 +1427,13 @@ export function ProjectOwnerScreen({
             </div>
             <div className="space-y-4 px-6 py-5">
               <label className="block text-xs font-bold text-[#564337]">
-                เลือกโครงการ
+                เลือกโครงการ (ปีงบประมาณ 2569)
                 <select
-                  value={selectedProjectId || ownerAllProjects[0]?.id || ''}
+                  value={selectedProjectId || ownerCurrentProjects[0]?.id || ''}
                   onChange={(e) => setSelectedProjectId(e.target.value)}
                   className="mt-1.5 w-full rounded-xl border border-[#ddc1b2]/60 bg-white px-3 py-2 text-xs font-semibold text-[#181c20]"
                 >
-                  {ownerAllProjects.map((p) => (
+                  {ownerCurrentProjects.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.code} — {p.title}
                     </option>

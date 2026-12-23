@@ -43,7 +43,9 @@ export const ProjectDetailModal = ({
   };
 
   const currentProject = project || defaultProject;
-  const remaining = currentProject.allocated - currentProject.spent;
+  const remaining = Math.max(0, currentProject.allocated - currentProject.spent);
+  const projectFy = currentProject.fiscalYear || '2569';
+  const projectFyShort = projectFy.slice(-2);
 
   return (
     <div className="fixed inset-0 z-50 bg-[#181c20]/65 backdrop-blur-[6px] flex items-center justify-center p-3 sm:p-6 overflow-y-auto">
@@ -57,6 +59,15 @@ export const ProjectDetailModal = ({
             <div className="flex items-center gap-2 flex-wrap">
               <span className="px-2.5 py-1 rounded bg-[#ffdbc8] text-[#743400] text-xs font-bold uppercase tracking-wider">
                 #{currentProject.code}
+              </span>
+              <span
+                className={`px-2.5 py-1 rounded text-xs font-extrabold ${
+                  projectFy === '2569'
+                    ? 'bg-[#fff3e6] text-[#994700] border border-[#e87722]/30'
+                    : 'bg-[#eef2f6] text-[#334155] border border-slate-300'
+                }`}
+              >
+                ปีงบ {projectFy}
               </span>
               <span className="px-2.5 py-1 rounded bg-[#b8f0c5] text-[#1d5031] text-xs font-bold flex items-center gap-1.5">
                 <span className="w-2 h-2 rounded-full bg-[#366847]"></span>
@@ -354,15 +365,15 @@ export const ProjectDetailModal = ({
                       อนุมัติเบิกจ่ายงวดที่ 2 (ตรวจรับงานเรียบร้อย)
                     </strong>
                     <div className="text-[#79564b]">
-                      เลขที่ ตร-69/410 • CMU ERP #GL-9921
+                      เลขที่ ตร-{projectFyShort}/410 • CMU ERP #GL-9921
                     </div>
                   </div>
                   <div className="flex items-center gap-4 shrink-0">
                     <span className="text-sm font-black text-[#181c20] tabular-nums">
-                      {formatMoney(156250)}
+                      {formatMoney(Math.round(currentProject.spent * 0.45))}
                     </span>
                     <span className="text-[#366847] font-bold bg-[#b8f0c5] px-2.5 py-1 rounded-full">
-                      14 ก.ค. 2569
+                      14 ก.ค. {projectFy}
                     </span>
                   </div>
                 </div>
@@ -372,15 +383,15 @@ export const ProjectDetailModal = ({
                       อนุมัติเบิกจ่ายงวดที่ 1 (จัดซื้อจัดจ้างงวดแรก)
                     </strong>
                     <div className="text-[#79564b]">
-                      เลขที่ ตร-69/302 • CMU ERP #GL-9214
+                      เลขที่ ตร-{projectFyShort}/302 • CMU ERP #GL-9214
                     </div>
                   </div>
                   <div className="flex items-center gap-4 shrink-0">
                     <span className="text-sm font-black text-[#181c20] tabular-nums">
-                      {formatMoney(380000)}
+                      {formatMoney(Math.max(0, currentProject.spent - Math.round(currentProject.spent * 0.45)))}
                     </span>
                     <span className="text-[#366847] font-bold bg-[#b8f0c5] px-2.5 py-1 rounded-full">
-                      28 พ.ค. 2569
+                      28 พ.ค. {projectFy}
                     </span>
                   </div>
                 </div>
@@ -388,7 +399,7 @@ export const ProjectDetailModal = ({
                   <div className="min-w-0 flex-1">
                     <strong className="text-[#181c20]">อนุมัติจัดสรรงบประมาณโครงการ</strong>
                     <div className="text-[#79564b]">
-                      มติที่ประชุมสภาวิทยาลัย
+                      มติที่ประชุมสภาวิทยาลัย (ปีงบประมาณ {projectFy})
                     </div>
                   </div>
                   <div className="flex items-center gap-4 shrink-0">
@@ -396,7 +407,7 @@ export const ProjectDetailModal = ({
                       {formatMoney(currentProject.allocated)}
                     </span>
                     <span className="text-[#e87722] font-bold bg-[#ffdbc8] px-2.5 py-1 rounded-full">
-                      12 มี.ค. 2569
+                      12 มี.ค. {projectFy}
                     </span>
                   </div>
                 </div>

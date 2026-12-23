@@ -29,6 +29,7 @@ import { formatMoney, formatPercent, formatCount } from '../utils/formatters';
 
 interface BudgetOfficerScreenProps {
   projects: ProjectItem[];
+  historicalProjects?: ProjectItem[];
   departments: DepartmentSummary[];
   commitments: CommitmentItem[];
   requests: BudgetRequestItem[];
@@ -72,6 +73,7 @@ const QUARTER_LABELS: Record<QuarterType, string> = {
 
 export const BudgetOfficerScreen = ({
   projects,
+  historicalProjects = [],
   departments,
   commitments,
   requests,
@@ -87,6 +89,7 @@ export const BudgetOfficerScreen = ({
 
   // Minimal filters
   const [localSearch, setLocalSearch] = useState('');
+  const [fiscalYearFilter, setFiscalYearFilter] = useState<'all' | '2569' | '2568' | '2567'>('2569');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [deptFilter, setDeptFilter] = useState<string>('all');
   const [healthFilter, setHealthFilter] = useState<BudgetHealthFilter>('all');
@@ -98,23 +101,28 @@ export const BudgetOfficerScreen = ({
 
   const effectiveSearch = (localSearch || searchQuery).trim().toLowerCase();
 
-  const quarterProjects = useMemo(
-    () => (selectedQuarter === 'all' ? projects : projects.filter((p) => p.quarter === selectedQuarter)),
-    [projects, selectedQuarter]
-  );
+  const scopedYearProjects = useMemo(() => {
+    const combined = [...projects, ...historicalProjects];
+    return combined.filter((p) => {
+      const fy = p.fiscalYear || '2569';
+      if (fiscalYearFilter !== 'all' && fy !== fiscalYearFilter) return false;
+      if (selectedQuarter !== 'all' && p.quarter !== selectedQuarter) return false;
+      return true;
+    });
+  }, [projects, historicalProjects, fiscalYearFilter, selectedQuarter]);
 
   const enrichedProjects = useMemo(() => {
-    return quarterProjects.map((prj) => {
+    return scopedYearProjects.map((prj) => {
       const encumbered = deriveProjectEncumbered(prj);
       const isClosed = isProjectClosed(prj);
       const overdue = isProjectOverdue(prj);
       const weekly = getProjectWeeklySummary(prj);
       const refund = getProjectRefundInfo(prj);
-      const remaining = Math.max(0, prj.allocated - prj.spent);
-      const available = prj.allocated - prj.spent - encumbered;
+      const remaining = isClosed ? 0 : Math.max(0, prj.allocated - prj.spent);
+      const available = isClosed ? 0 : prj.allocated - prj.spent - encumbered;
       return { prj, encumbered, remaining, available, isClosed, overdue, weekly, refund };
     });
-  }, [quarterProjects]);
+  }, [scopedYearProjects]);
 
   const filteredProjects = useMemo(() => {
     return enrichedProjects.filter(({ prj, isClosed, overdue, refund }) => {
@@ -222,9 +230,14 @@ export const BudgetOfficerScreen = ({
   const pendingPOCount = commitments.filter((c) => !c.status.includes('อนุมัติ')).length;
 
   const hasActiveFilter =
-    categoryFilter !== 'all' || deptFilter !== 'all' || healthFilter !== 'all' || localSearch !== '';
+    fiscalYearFilter !== '2569' ||
+    categoryFilter !== 'all' ||
+    deptFilter !== 'all' ||
+    healthFilter !== 'all' ||
+    localSearch !== '';
 
   const resetFilters = () => {
+    setFiscalYearFilter('2569');
     setCategoryFilter('all');
     setDeptFilter('all');
     setHealthFilter('all');
@@ -546,7 +559,7 @@ export const BudgetOfficerScreen = ({
                 )}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
                 <input
                   type="text"
                   value={localSearch}
@@ -557,6 +570,20 @@ export const BudgetOfficerScreen = ({
                   placeholder="ค้นหารหัส / ชื่อโครงการ..."
                   className="px-3 py-2 rounded-xl bg-[#f8fafc] border border-[#e5e8ee] text-xs text-[#181c20] focus:outline-none focus:border-[#e87722]"
                 />
+                <select
+                  value={fiscalYearFilter}
+                  onChange={(e) => {
+                    setFiscalYearFilter(e.target.value as 'all' | '2569' | '2568' | '2567');
+                    setCurrentPage(1);
+                  }}
+                  aria-label="เลือกปีงบประมาณ"
+                  className="px-3 py-2 rounded-xl bg-[#f8fafc] border border-[#e5e8ee] text-xs font-semibold text-[#181c20] focus:outline-none focus:border-[#e87722] cursor-pointer"
+                >
+                  <option value="2569">ปีงบ 2569 (ปัจจุบัน)</option>
+                  <option value="2568">ปีงบ 2568 (ย้อนหลัง)</option>
+                  <option value="2567">ปีงบ 2567 (ย้อนหลัง)</option>
+                  <option value="all">ทุกปีงบ (2567–2569)</option>
+                </select>
                 <select
                   value={deptFilter}
                   onChange={(e) => {
@@ -633,7 +660,10 @@ export const BudgetOfficerScreen = ({
                         className="hover:bg-[#fff9f5] cursor-pointer transition-colors"
                       >
                         <td className="py-3.5 px-4 max-w-[260px]">
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-[10px] font-extrabold text-[#334155] bg-[#e2e8f0] px-1.5 py-0.5 rounded">
+                              ปี {prj.fiscalYear || '2569'}
+                            </span>
                             <span className="font-mono text-[10px] font-bold text-[#994700] bg-[#fff3e6] px-1.5 py-0.5 rounded">
                               {prj.code}
                             </span>

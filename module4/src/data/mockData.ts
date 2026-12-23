@@ -15,6 +15,7 @@ export interface ProjectItem {
   title: string;
   dept: string;
   category: string;
+  fiscalYear?: string;
   allocated: number;
   spent: number;
   head: string;
@@ -702,8 +703,100 @@ const buildAllSyncedProjects = (): ProjectItem[] => {
 export const INITIAL_PROJECTS: ProjectItem[] = buildAllSyncedProjects();
 export const ALL_SYNCED_PROJECTS: ProjectItem[] = INITIAL_PROJECTS;
 
+const HISTORICAL_PERIOD_LABELS: Record<'2568' | '2567', Record<ProjectQuarter, string>> = {
+  '2568': {
+    q1: 'ต.ค. - ธ.ค. 2567',
+    q2: 'ม.ค. - มี.ค. 2568',
+    q3: 'เม.ย. - มิ.ย. 2568',
+    q4: 'ก.ค. - ก.ย. 2568',
+  },
+  '2567': {
+    q1: 'ต.ค. - ธ.ค. 2566',
+    q2: 'ม.ค. - มี.ค. 2567',
+    q3: 'เม.ย. - มิ.ย. 2567',
+    q4: 'ก.ค. - ก.ย. 2567',
+  },
+};
+
+const buildHistoricalProjects = (): ProjectItem[] => {
+  const years: ('2568' | '2567')[] = ['2568', '2567'];
+  const quarterPlans: Record<'2568' | '2567', ProjectQuarter[]> = {
+    '2568': ['q3', 'q2', 'q4'],
+    '2567': ['q3', 'q1', 'q4'],
+  };
+  const result: ProjectItem[] = [];
+
+  years.forEach((fy, yIdx) => {
+    const fyShort = fy.slice(-2);
+    const quartersForYear = quarterPlans[fy];
+    INITIAL_DEPARTMENTS.forEach((dept, dIdx) => {
+      const basePerPrj = Math.max(45000, Math.round(dept.amount / Math.max(1, dept.prjCount)));
+      const cleanCode = dept.code.replace(/[^A-Za-z0-9]/g, '');
+
+      for (let i = 0; i < quartersForYear.length; i++) {
+        const cat = getProjectCategory(dept.code, i + yIdx + 1, dIdx);
+        const themes = projectThemes[cat] || projectThemes.academic;
+        const theme = themes[(i + yIdx + dIdx) % themes.length];
+        const q = quartersForYear[i];
+        const scale = i === 0 ? 1.05 : i === 1 ? 0.82 : 0.68;
+        const allocated = Math.round((basePerPrj * scale) / 100) * 100;
+        // Historical projects are closed: either 100% disbursed or ~94-98% disbursed with remainder refunded to central fund.
+        const hasRefund = (dIdx + i + yIdx) % 2 === 0;
+        const spentRatio = hasRefund ? 0.94 + ((dIdx + i) % 5) * 0.01 : 1;
+        const spent = hasRefund ? Math.round((allocated * spentRatio) / 100) * 100 : allocated;
+        const refundAmount = Math.max(0, allocated - spent);
+        const completionPct = allocated > 0 ? Number(((spent / allocated) * 100).toFixed(2)) : 100;
+        const closedDate =
+          fy === '2568'
+            ? q === 'q1'
+              ? '27 ธ.ค. 67'
+              : q === 'q2'
+                ? '28 มี.ค. 68'
+                : q === 'q3'
+                  ? '26 มิ.ย. 68'
+                  : '25 ก.ย. 68'
+            : q === 'q1'
+              ? '27 ธ.ค. 66'
+              : q === 'q2'
+                ? '28 มี.ค. 67'
+                : q === 'q3'
+                  ? '27 มิ.ย. 67'
+                  : '26 ก.ย. 67';
+
+        result.push({
+          id: `hist-${fy}-${dept.code.toLowerCase().replace(/[^a-z0-9]/g, '-')}-${i + 1}`,
+          code: `PRJ-${fy}-${cleanCode}-${String(i + 1).padStart(2, '0')}`,
+          title: `${theme} (ปี ${fy}) • ${dept.name}`,
+          dept: `${dept.name} (${dept.code})`,
+          category: cat,
+          fiscalYear: fy,
+          allocated,
+          spent,
+          head: dept.head !== 'ผู้รับผิดชอบ (รอระบุ)' ? dept.head : `ผู้ประสานงาน${dept.name}`,
+          status: 'approved',
+          completionPct,
+          quarter: q,
+          periodLabel: HISTORICAL_PERIOD_LABELS[fy][q],
+          description: `โครงการดำเนินงานตามแผนปฏิบัติการประจำปีงบประมาณ ${fy} ของ${dept.name} (${dept.code}) ปิดโครงการเรียบร้อยแล้ว`,
+          fund3D: '0201001',
+          act3D: `${fyShort}01010100000${((dIdx + i) % 8) + 1}2`,
+          id3D: `${fyShort}222D532C${String(dIdx * 10 + i + 1).padStart(5, '0')}`,
+          refundAmount,
+          refundConfirmedBy: refundAmount > 0 ? 'นางสาวสมใจ รักษ์คลัง (การเงิน)' : undefined,
+          refundConfirmedAt: refundAmount > 0 ? closedDate : undefined,
+        });
+      }
+    });
+  });
+
+  return result;
+};
+
+export const HISTORICAL_PROJECTS: ProjectItem[] = buildHistoricalProjects();
+
 // Shared Single Source of Truth helpers for project financial status across Executive, Budget Officer, and Project Owner
 export const isProjectClosed = (prj: ProjectItem): boolean =>
+  (Boolean(prj.fiscalYear) && prj.fiscalYear !== '2569') ||
   prj.quarter === 'q1' ||
   prj.quarter === 'q2' ||
   (prj.status === 'approved' && prj.allocated <= prj.spent);
@@ -1123,16 +1216,21 @@ export const getOfficialReportForProject = (project?: ProjectItem | null): Offic
     ? `ประธานหลักสูตร${cleanDeptName}`
     : `หัวหน้า${cleanDeptName}`;
 
+  const fy = project.fiscalYear || '2569';
+  const fyShort = fy.slice(-2);
+  const startAdYear = Number(fy) - 544; // e.g., 2569 -> 2025 (Oct)
+  const endAdYear = startAdYear + 1;
+
   return {
     projectCode: project.code,
     fund3D: project.fund3D || '0201001',
-    act3D: project.act3D || `6901010100000${(project.code.charCodeAt(project.code.length - 1) % 9) + 1}2`,
-    id3D: project.id3D || `69222D532C${(project.code.slice(-3).replace(/\D/g, '') || '100').padStart(5, '0')}`,
+    act3D: project.act3D || `${fyShort}01010100000${(project.code.charCodeAt(project.code.length - 1) % 9) + 1}2`,
+    id3D: project.id3D || `${fyShort}222D532C${(project.code.slice(-3).replace(/\D/g, '') || '100').padStart(5, '0')}`,
     title: project.title,
     unit: cleanDeptName,
     work: 'งานยุทธศาสตร์และพัฒนาคุณภาพการศึกษา',
-    startDate: project.quarter === 'q1' ? '2025-10-01' : project.quarter === 'q2' ? '2026-01-01' : project.quarter === 'q3' ? '2026-04-01' : '2026-07-01',
-    endDate: project.quarter === 'q1' ? '2025-12-31' : project.quarter === 'q2' ? '2026-03-31' : project.quarter === 'q3' ? '2026-06-30' : '2026-09-30',
+    startDate: project.quarter === 'q1' ? `${startAdYear}-10-01` : project.quarter === 'q2' ? `${endAdYear}-01-01` : project.quarter === 'q3' ? `${endAdYear}-04-01` : `${endAdYear}-07-01`,
+    endDate: project.quarter === 'q1' ? `${startAdYear}-12-31` : project.quarter === 'q2' ? `${endAdYear}-03-31` : project.quarter === 'q3' ? `${endAdYear}-06-30` : `${endAdYear}-09-30`,
     committee: [
       { name: project.head, role: 'ผู้รับผิดชอบโครงการ' },
       { name: project.head, role: 'หัวหน้าโครงการ' },
@@ -1160,7 +1258,7 @@ export const getOfficialReportForProject = (project?: ProjectItem | null): Offic
       {
         item: project.title,
         amount: budget,
-        fiscalYear: '2569',
+        fiscalYear: fy,
         activeMonths,
       },
     ],
@@ -1174,7 +1272,7 @@ export const getOfficialReportForProject = (project?: ProjectItem | null): Offic
         items: ['- SO4 : ส่งเสริมการพัฒนาที่ยั่งยืนด้านการจัดการศึกษาเพื่อรองรับทักษะแห่งอนาคต'],
       },
       camt: {
-        name: 'ยุทธศาสตร์วิทยาลัยศิลปะ สื่อ และเทคโนโลยี ปีงบประมาณ 2569',
+        name: `ยุทธศาสตร์วิทยาลัยศิลปะ สื่อ และเทคโนโลยี ปีงบประมาณ ${fy}`,
         items: [
           project.category === 'student'
             ? '- SO1 : สร้างระบบนิเวศที่เป็นเลิศเพื่อการพัฒนากำลังคนด้านดิจิทัลเชิงสร้างสรรค์ (ด้านการเรียนการสอน)'

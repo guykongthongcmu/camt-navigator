@@ -78,7 +78,13 @@ export const getOfficerUnitAssignment = (unitCode: string) =>
   OFFICER_UNIT_ASSIGNMENTS.find((unit) => unit.code === DEFAULT_OFFICER_UNIT_CODE)!;
 
 export const getOfficerProjects = (projects: ProjectItem[], unitCode: string) =>
-  projects.filter((project) => project.dept.includes(`(${unitCode})`));
+  projects.filter((project) => {
+    if (project.dept.includes(`(${unitCode})`)) return true;
+    if (unitCode === 'MST-DTM' && project.dept.includes('(MST-DTM-')) return true;
+    if (unitCode === 'MST-MMIT' && project.dept.includes('(BSC-MMIT)')) return true;
+    if (unitCode === 'INNO' && project.dept.includes('(DITC)')) return true;
+    return false;
+  });
 
 export interface DepartmentGroupSection {
   groupLabel: string;
